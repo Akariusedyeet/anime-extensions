@@ -157,9 +157,10 @@ abstract class AnimeHeaven :
             url = anime.url
             title = infoDiv?.selectFirst("div.infotitle")?.text() ?: anime.title
             thumbnail_url = document.selectFirst("img.posterimg")?.absUrl("src") ?: anime.thumbnail_url
-            genre = infoDiv?.select("div.infotags a, div.infotags div.boxitem")
+            genre = infoDiv?.select("div.infotags .boxitem")
                 ?.map { it.text() }
                 ?.filter { it.isNotEmpty() }
+                ?.distinct()
                 ?.joinToString()
             // Airing titles list their episode count with a trailing "+"
             status = when {
@@ -185,11 +186,22 @@ abstract class AnimeHeaven :
     private fun parseEpisodes(document: Document, path: String): List<SEpisode> {
         val animeId = path.substringAfter("anime.php?", "").ifEmpty { path.substringAfterLast("/") }
 
-        fun episode(gateKey: String, number: Float) = SEpisode.create().apply {
-            name = "Episode ${number.toString().removeSuffix(".0")}"
-            episode_number = number
-            url = "/gate.php?key=$gateKey&anime=$animeId"
-            scanlator = "Sub"
+        // A suffix on the label ("12jp", "12un", "7raw") marks another version of that episode
+        fun episode(gateKey: String, label: String): SEpisode? {
+            val match = EPISODE_LABEL_REGEX.find(label) ?: return null
+            val number = match.groupValues[1].toFloatOrNull() ?: return null
+            val version = when (val suffix = match.groupValues[2].lowercase()) {
+                "" -> null
+                "un" -> "Uncensored"
+                "raw" -> "RAW"
+                else -> suffix.uppercase()
+            }
+            return SEpisode.create().apply {
+                name = "Episode ${number.toString().removeSuffix(".0")}" + version?.let { " ($it)" }.orEmpty()
+                episode_number = number
+                url = "/gate.php?key=$gateKey&anime=$animeId"
+                scanlator = version ?: "Sub"
+            }
         }
 
         val episodes = document.select("a[href*=gate.php], a:has(div.watch2)").mapNotNull { element ->
@@ -202,21 +214,18 @@ abstract class AnimeHeaven :
                     ?: return@mapNotNull null
             }
 
-            val episodeText = element.selectFirst("div.watch2")?.text().orEmpty()
-            val number = episodeText.toFloatOrNull()
-                ?: NUMBER_REGEX.find(episodeText)?.groupValues?.get(1)?.toFloatOrNull()
-                ?: EPISODE_REGEX.find(element.text())?.groupValues?.get(1)?.toFloatOrNull()
+            val label = element.selectFirst("div.watch2")?.text()?.takeIf { it.isNotEmpty() }
+                ?: EPISODE_REGEX.find(element.text())?.groupValues?.get(1)
                 ?: return@mapNotNull null
 
-            episode(gateKey, number)
-        }.distinctBy { it.episode_number }
+            episode(gateKey, label)
+        }
 
-        if (episodes.isNotEmpty()) return episodes.sortedByDescending { it.episode_number }
-
-        return GATE_WATCH_REGEX.findAll(document.html()).mapNotNull { match ->
-            val number = match.groupValues[2].toFloatOrNull() ?: return@mapNotNull null
-            episode(match.groupValues[1], number)
-        }.distinctBy { it.episode_number }.sortedByDescending { it.episode_number }.toList()
+        // Versions of one episode share its number, so only the gate key tells them apart.
+        // Each version stays in its own block, so the next episode doesn't switch version.
+        val versions = episodes.map { it.scanlator }.distinct().sortedBy { it != "Sub" }
+        return episodes.distinctBy { it.url }
+            .sortedWith(compareBy<SEpisode> { versions.indexOf(it.scanlator) }.thenByDescending { it.episode_number })
     }
 
     // ============================ Video Links =============================
@@ -342,9 +351,8 @@ abstract class AnimeHeaven :
         private val SCORE_REGEX = Regex("""Score:\s*(\d+(?:\.\d+)?(?:/10)?)""", RegexOption.IGNORE_CASE)
         private val GATE_KEY_REGEX = Regex("""[0-9a-fA-F]{32}""")
         private val GATE_CALL_REGEX = Regex("""gate[ah]\s*\(\s*["']([a-f0-9]{32})["']""", RegexOption.IGNORE_CASE)
-        private val GATE_WATCH_REGEX = Regex("""gate[ah]\s*\(\s*["']([a-f0-9]{32})["'][\s\S]*?\bwatch2\b[^>]*>\s*(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
-        private val NUMBER_REGEX = Regex("""(\d+(?:\.\d+)?)""")
-        private val EPISODE_REGEX = Regex("""Episode\s*(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
+        private val EPISODE_LABEL_REGEX = Regex("""(\d+(?:\.\d+)?)([a-z]*)""", RegexOption.IGNORE_CASE)
+        private val EPISODE_REGEX = Regex("""Episode\s*(\d+(?:\.\d+)?[a-z]*)""", RegexOption.IGNORE_CASE)
         private val VIDEO_TOKEN_REGEX = Regex("""(?:https?://([a-z0-9.]+)/)?video\.mp4\?([a-f0-9]+)&([a-f0-9]+)""")
     }
 }
