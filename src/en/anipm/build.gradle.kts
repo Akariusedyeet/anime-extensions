@@ -6,7 +6,7 @@ plugins {
 
 yuzono {
     name = "AniPM"
-    versionCode = 10
+    versionCode = 11
     contentWarning = ContentWarning.MIXED
     libVersion = "16"
 
@@ -18,5 +18,6 @@ yuzono {
 
 dependencies {
     implementation("com.github.komikku-app.nanohttpd:nanohttpd:gradle-upgrade-SNAPSHOT")
+    implementation("com.github.Akariusedyeet:exttracker:231ccea")
     implementation(project(":lib:playlistutils"))
 }

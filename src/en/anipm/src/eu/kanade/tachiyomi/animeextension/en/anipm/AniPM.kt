@@ -17,6 +17,8 @@ import eu.kanade.tachiyomi.animesource.model.Track
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.network.GET
+import io.github.exttracker.AnimeTrackerSearchSource
+import io.github.exttracker.Trackers
 import keiyoushi.annotation.Source
 import keiyoushi.network.rateLimit
 import keiyoushi.utils.addListPreference
@@ -29,6 +31,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import okhttp3.Response
@@ -41,7 +44,8 @@ import java.util.TimeZone
 @Source
 abstract class AniPM :
     AnimeHttpSource(),
-    ConfigurableAnimeSource {
+    ConfigurableAnimeSource,
+    AnimeTrackerSearchSource {
 
     override val supportsLatest = true
 
@@ -130,6 +134,46 @@ abstract class AniPM :
             anime
         }
         return AnimesPage(animes, dto.hasNextPage)
+    }
+
+    // =========================== Tracker Search ===========================
+    override val supportedTrackers: Set<String> = linkedSetOf(Trackers.ANILIST)
+
+    override suspend fun getAnimeByTrackerId(
+        tracker: String,
+        externalId: String,
+        page: Int,
+    ): AnimesPage {
+        if (tracker !in supportedTrackers || page != 1) {
+            return AnimesPage(emptyList(), false)
+        }
+        val anilistId = externalId.trim().toLongOrNull()?.takeIf { it > 0 }
+            ?: return AnimesPage(emptyList(), false)
+
+        val url = apiPath(useAniEndpoint = true, key = anilistId.toString())
+        val dto = withContext(Dispatchers.IO) {
+            client.newCall(GET(url, apiHeaders())).execute().use { response ->
+                if (response.code == 404) return@withContext null
+                if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                response.parseAs<SeriesResponseDto>()
+            }
+        } ?: return AnimesPage(emptyList(), false)
+
+        val stableHandle = stableMainHandle(dto.source, dto.id, dto.anilistId, dto.routeId)
+        if (stableHandle != null) {
+            dto.routeId?.takeIf(String::isNotBlank)?.let { routeId ->
+                cacheRouteId(stableHandle, routeId)
+                cacheRouteId("set-${dto.id}", routeId)
+                dto.anilistId?.toLongOrNull()?.let { aid -> cacheRouteId("ani-$aid", routeId) }
+            }
+            dto.episodes.forEach { ep ->
+                if (!ep.routeId.isNullOrBlank()) {
+                    cacheEpisodeRouteId(stableHandle, fmtNum(ep.number), ep.routeId)
+                }
+            }
+        }
+
+        return AnimesPage(listOf(dto.toSAnime(baseUrl)), false)
     }
 
     // =============================== Filters ==============================
