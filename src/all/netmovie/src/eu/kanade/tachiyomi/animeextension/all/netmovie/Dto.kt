@@ -3,8 +3,11 @@ package eu.kanade.tachiyomi.animeextension.all.netmovie
 import eu.kanade.tachiyomi.animesource.model.AnimeUpdateStrategy
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.SAnime
+import keiyoushi.utils.parseAs
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 
 @Serializable
 class CatalogResponse(
@@ -109,8 +112,13 @@ class PlaylistItem(
     val title: String? = null,
     val episode: String? = null,
     val file: String? = null,
-    val folder: List<PlaylistItem>? = null,
-)
+    @SerialName("folder") private val folderEntries: List<JsonElement>? = null,
+) {
+    val folder get() = folderEntries?.toPlaylist()
+}
+
+/** The player pads its lists with empty arrays: keep only the entries. */
+fun List<JsonElement>.toPlaylist(): List<PlaylistItem> = filterIsInstance<JsonObject>().map { it.parseAs<PlaylistItem>() }
 
 @Serializable
 class HosterData(
