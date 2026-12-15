@@ -1,0 +1,77 @@
+name: Watch Upstream AniPM
+
+on:
+  schedule:
+    - cron: '0 */12 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check-upstream:
+    if: github.repository == 'Akariusedyeet/anime-extensions'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UPSTREAM_REPO: yuzono/anime-extensions
+      UPSTREAM_BRANCH: master
+      FORK_BRANCH: master
+      EXT_NAME: AniPM
+      EXT_PATH: src/en/anipm
+    steps:
+      - name: Check upstream for updates
+        run: |
+          set -euo pipefail
+
+          commits_json=$(gh api "repos/${UPSTREAM_REPO}/commits?sha=${UPSTREAM_BRANCH}&path=${EXT_PATH}&per_page=10")
+          count=$(printf '%s' "$commits_json" | jq 'length')
+          if [ "$count" -eq 0 ]; then
+            echo "No commits found for ${EXT_PATH} in ${UPSTREAM_REPO}."
+            exit 0
+          fi
+
+          new_lines=""
+          latest_sha=""
+          for i in $(seq 0 $((count - 1))); do
+            sha=$(printf '%s' "$commits_json" | jq -r ".[$i].sha")
+            behind_by=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${sha}...${FORK_BRANCH}" --jq '.behind_by')
+            if [ "$behind_by" -eq 0 ]; then
+              break
+            fi
+            if [ -z "$latest_sha" ]; then
+              latest_sha="$sha"
+            fi
+            short_sha="${sha:0:7}"
+            url=$(printf '%s' "$commits_json" | jq -r ".[$i].html_url")
+            msg=$(printf '%s' "$commits_json" | jq -r ".[$i].commit.message | split(\"\n\")[0]")
+            date=$(printf '%s' "$commits_json" | jq -r ".[$i].commit.committer.date")
+            new_lines="${new_lines}- [\`${short_sha}\`](${url}) ${msg} (${date})"$'\n'
+          done
+
+          if [ -z "$latest_sha" ]; then
+            echo "${EXT_NAME} is up to date with ${UPSTREAM_REPO}."
+            exit 0
+          fi
+
+          marker="<!-- upstream-sha: ${latest_sha} -->"
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state all --limit 100 --json number,body \
+            --jq "[.[] | select(.body | contains(\"${marker}\"))] | length")
+          if [ "$existing" -gt 0 ]; then
+            echo "Issue already exists for upstream commit ${latest_sha}."
+            exit 0
+          fi
+
+          short_latest="${latest_sha:0:7}"
+          title="Upstream update: ${EXT_NAME} (${short_latest})"
+          body=$(cat <<EOF
+          Upstream **${EXT_NAME}** (\`${EXT_PATH}\`) in [\`${UPSTREAM_REPO}\`](https://github.com/${UPSTREAM_REPO}) has new commit(s) not yet in \`${FORK_BRANCH}\`:
+
+          ${new_lines}
+          ${marker}
+          EOF
+          )
+
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
