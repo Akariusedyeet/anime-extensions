@@ -9,3 +9,6 @@ Single-source fork of `yuzono/anime-extensions` containing only **AniPM** (`src/
 Published to [`Akariusedyeet/aniyomi-repo`](https://github.com/Akariusedyeet/aniyomi-repo) (`repo` branch):
 - **Raw GitHub**: `https://raw.githubusercontent.com/Akariusedyeet/aniyomi-repo/repo/index.min.json`
 - **jsDelivr**: `https://cdn.jsdelivr.net/gh/Akariusedyeet/aniyomi-repo@repo/index.min.json`
+
+## You realistically shouldn't use it outside of Dantotsu and Dartotsu, unless some other app I don't know of supports exttracker.
+## While this will work with other apps but you'd just be better off using yuzono.
